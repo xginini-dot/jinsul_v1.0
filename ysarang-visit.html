@@ -5,6 +5,7 @@
         <meta name="viewport" content="width=device-width, initial-scale=1"/>
         <title>의사랑 내원경로 일자별 통계</title>
         <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+        <script defer src="./secure-portal/public/isarang-renewal.js"></script>
         <style>
             :root {
                 --bg: #f7f4ef;
@@ -161,12 +162,31 @@
                 margin: 14px 0
             }
 
-            .toolbar select,.toolbar input {
+            .toolbar select,.toolbar input:not([type="checkbox"]) {
                 height: 38px;
                 border: 1px solid var(--line);
                 border-radius: 10px;
                 background: #fff;
                 padding: 0 10px
+            }
+
+            .initial-scope-toggle {
+                display: inline-flex;
+                align-items: center;
+                gap: 8px;
+                margin-inline-start: auto;
+                padding-block: 8px;
+                cursor: pointer;
+                white-space: nowrap;
+            }
+
+            .initial-scope-toggle > input {
+                width: 16px;
+                height: 16px;
+                min-height: 0;
+                margin: 0;
+                accent-color: var(--j-brand, var(--pri-dark));
+                cursor: pointer;
             }
 
             .btn {
@@ -670,7 +690,7 @@
             }
 
             html[data-theme="dark"] .toolbar select,
-            html[data-theme="dark"] .toolbar input,
+            html[data-theme="dark"] .toolbar input:not([type="checkbox"]),
             html[data-theme="dark"] .drop input {
                 background: rgba(255,255,255,.08);
                 border-color: var(--line);
@@ -831,6 +851,10 @@
                 <label>
                     검색 <input id="searchInput" placeholder="환자명/차트번호/그룹"/>
                 </label>
+                <label class="initial-scope-toggle">
+                    <input id="initialScope" type="checkbox"/>
+                    90일 초진 제외
+                </label>
             </div>
             <div id="status" class="status" style="display:none"></div>
             <div class="kpis" id="kpis" style="display:none">
@@ -899,7 +923,11 @@
                 <summary>집계 기준 보기</summary>
                 <div class="rule">
                     ① 초진 기준: 1번 파일의 <b>초/재진구분</b>
-                    컬럼에 “초진”이 포함된 행만 집계합니다.<br>
+                    컬럼에 “초진”이 포함된 행을 집계합니다. “90일 초진 제외”에 체크하면 의사랑2 주간통계와 같은 차트번호 추정을 적용합니다.
+                    업로드한 외래 파일에서 같은 환자의 같은 날 초진은 1건으로 세고, 그 합계를 외래 기록이 있는 날짜 수로 나눠 일평균 초진 환자수를 구합니다.
+                    당일 최대 초진 차트번호에서 일평균 초진 환자수의 30배를 뺀 번호 이하를 90일 초진으로 추정해 제외합니다.
+                    예를 들어 일평균 초진 40명, 당일 최대 차트번호 20,000번이면 18,800번 이하를 제외합니다.
+                    숫자가 아닌 차트번호는 집계에 포함합니다. 일자·그룹·검색 필터를 바꿔도 추정 기준은 업로드한 전체 외래 파일을 기준으로 유지됩니다.<br>
                     ② 날짜 기준: 1번 파일에 진료일/내원일 컬럼이 있으면 그 값을 사용하고, 없으면 파일명에 포함된 YYYY-MM-DD 날짜를 사용합니다.<br>
                     ③ 그룹 매칭: 2번 파일의 <b>차트번호 + 내원일</b>
                     과 1번 파일의 <b>차트번호 + 진료일</b>
@@ -1088,6 +1116,28 @@
             }
             $('visitFiles').addEventListener('change', e => renderFileList('visitFileList', e.target.files));
             $('routeFiles').addEventListener('change', e => renderFileList('routeFileList', e.target.files));
+
+            function classificationChart(chart) {
+                return chart.replace(/\.0+$/, '');
+            }
+
+            function ninetyInitialDays(rows) {
+                const outpatientRecords = [];
+                const allInitialEvents = [];
+                for (const row of rows) {
+                    const id = classificationChart(row.chart);
+                    const day = new Date(row.date + 'T00:00:00Z');
+                    if (!id || /^(?:(?:차트|챠트)번호|합계|소계|총계)$/.test(id.replace(/\s+/g, '')) ||
+                        !Number.isFinite(day.getTime()) || day.toISOString().slice(0, 10) !== row.date) continue;
+                    const record = {id, date: row.date};
+                    outpatientRecords.push(record);
+                    const type = row.first.normalize('NFKC').replace(/\s+/g, '');
+                    if (/초진|신환/.test(type)) allInitialEvents.push(record);
+                }
+                const {events} = window.JinsulIsarangRenewal.estimateInitials({outpatientRecords, allInitialEvents});
+                return new Set(events.filter(event => event.finalClass === '90초진').map(event => event.id + '|' + event.date));
+            }
+
             function build() {
                 const routeMap = new Map();
                 routeRows.forEach(r => {
@@ -1095,6 +1145,7 @@
                         routeMap.set(r.chart + '|' + r.date, r);
                 }
                 );
+                const ninetyDays = ninetyInitialDays(visitRows);
                 details = visitRows.filter(r => String(r.first).includes('초진')).map(r => {
                     const rr = routeMap.get(r.chart + '|' + r.date);
                     const total = r.benefit + r.nonpay;
@@ -1102,6 +1153,7 @@
                         ...r,
                         group: rr ? normalizeGroupName(rr.group) : '미입력',
                         matched: !!rr,
+                        isNinetyInitial: ninetyDays.has(classificationChart(r.chart) + '|' + r.date),
                         total
                     };
                 }
@@ -1265,21 +1317,32 @@
                 table.tBodies[0].innerHTML = html;
             }
 
+            function excludesNinety() {
+                return $('initialScope').checked;
+            }
+
+            function scopedDetails() {
+                return excludesNinety() ? details.filter(r => !r.isNinetyInitial) : details;
+            }
+
             function fillFilters() {
                 const d = $('dateFilter')
                   , g = $('groupFilter');
                 const curD = d.value
                   , curG = g.value;
-                d.innerHTML = '<option value="">전체</option>' + [...new Set(details.map(r => r.date))].sort().map(x => `<option>${x}</option>`).join('');
-                g.innerHTML = '<option value="">전체</option>' + [...new Set(details.map(r => r.group))].sort(groupSort).map(x => `<option>${x}</option>`).join('');
-                d.value = curD;
-                g.value = curG;
+                const scoped = scopedDetails();
+                const dates = [...new Set(scoped.map(r => r.date))].sort();
+                const groups = [...new Set(scoped.map(r => r.group))].sort(groupSort);
+                d.innerHTML = '<option value="">전체</option>' + dates.map(x => `<option>${x}</option>`).join('');
+                g.innerHTML = '<option value="">전체</option>' + groups.map(x => `<option>${x}</option>`).join('');
+                d.value = dates.includes(curD) ? curD : '';
+                g.value = groups.includes(curG) ? curG : '';
             }
             function filteredDetails() {
                 const d = $('dateFilter').value
                   , g = $('groupFilter').value
                   , q = $('searchInput').value.trim().toLowerCase();
-                return details.filter(r => (!d || r.date === d) && (!g || r.group === g) && (!q || [r.chart, r.name, r.group, r.date].join(' ').toLowerCase().includes(q)));
+                return scopedDetails().filter(r => (!d || r.date === d) && (!g || r.group === g) && (!q || [r.chart, r.name, r.group, r.date].join(' ').toLowerCase().includes(q)));
             }
             function render() {
                 const fd = filteredDetails();
@@ -1346,6 +1409,11 @@
                 }
             }
             );
+            $('initialScope').addEventListener('change', () => {
+                if ($('xlsxBtn').disabled) return;
+                fillFilters();
+                render();
+            });
             ['dateFilter', 'groupFilter', 'searchInput'].forEach(id => $(id).addEventListener('input', render));
             function makeExportRows() {
                 const fd = filteredDetails();
@@ -1385,12 +1453,17 @@
                     det
                 };
             }
+            function exportFilename(extension) {
+                const scope = excludesNinety() ? '_90일초진제외' : '';
+                return `의사랑_내원경로_일자별_통계${scope}.${extension}`;
+            }
+
             $('xlsxBtn').addEventListener('click', () => {
                 const {sum, det} = makeExportRows();
                 const wb = XLSX.utils.book_new();
                 XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sum), '일자별그룹요약');
                 XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(det), '초진상세');
-                XLSX.writeFile(wb, '의사랑_내원경로_일자별_통계.xlsx');
+                XLSX.writeFile(wb, exportFilename('xlsx'));
             }
             );
             $('csvBtn').addEventListener('click', () => {
@@ -1402,7 +1475,7 @@
                 });
                 const a = document.createElement('a');
                 a.href = URL.createObjectURL(blob);
-                a.download = '의사랑_내원경로_일자별_통계.csv';
+                a.download = exportFilename('csv');
                 a.click();
                 URL.revokeObjectURL(a.href);
             }

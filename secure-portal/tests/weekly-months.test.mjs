@@ -24,6 +24,9 @@ function setup(file, dates = ['2026-08-31', '2026-09-01', '2026-09-30', '2026-10
     drParseCarm: () => ({source: new Set()})
   };
   vm.createContext(context);
+  if (file === 'ysarang-stats2.html') {
+    vm.runInContext(readFileSync(new URL('../public/isarang-renewal.js', import.meta.url), 'utf8'), context);
+  }
   vm.runInContext(script, context);
   const records = dates.map((date, index) => ({
     id: String(1000 + index), date, room: index % 2 ? '2진료실' : '1진료실', age: 40,

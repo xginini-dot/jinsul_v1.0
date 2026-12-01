@@ -17,6 +17,7 @@ assetHash.update(await readFile(path.join(source,'xlsx.full.min.js')));
 for(const name of (await readdir(path.join(root,'public/fonts'))).filter(n=>n.endsWith('.woff2')).sort())assetHash.update(await readFile(path.join(root,'public/fonts',name)));
 const assetVersion=assetHash.digest('hex').slice(0,16);
 const reusableAssets=new Set([...assetNames,'xlsx.full.min.js']);
+const publicSourcePrefix='./secure-portal/public/';
 function versionAssets(html){
  const head=documentTags(html).find(tag=>tag.name==='head'&&!tag.closing);
  if(head)html=html.slice(0,head.end)+'<link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#75664e"><meta name="apple-mobile-web-app-title" content="진설 포털"><link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png"><link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png?v=outlined-20261116">'+html.slice(head.end);
@@ -24,10 +25,11 @@ function versionAssets(html){
  for(const tag of documentTags(html).filter(t=>!t.closing&&(t.name==='script'||t.name==='link'))){
   const attr=/\b(?:src|href)\s*=\s*(["'])(.*?)\1/i.exec(tag.text);
   if(!attr)continue;
-  const name=attr[2].replace(/^\//,'');
+  const sourceAsset=attr[2].startsWith(publicSourcePrefix);
+  const name=sourceAsset?attr[2].slice(publicSourcePrefix.length):attr[2].replace(/^\//,'');
   if(!reusableAssets.has(name))continue;
   const at=tag.start+tag.text.indexOf(attr[0])+attr[0].indexOf(attr[2]);
-  edits.push({at,length:attr[2].length,value:attr[2]+'?v='+assetVersion});
+  edits.push({at,length:attr[2].length,value:(sourceAsset?'/'+name:attr[2])+'?v='+assetVersion});
  }
  for(const edit of edits.reverse())html=html.slice(0,edit.at)+edit.value+html.slice(edit.at+edit.length);
  return html;

@@ -2714,6 +2714,7 @@ body.jinsul-analysis-open{
 #uploadCard .date-actions button{min-height:44px}
 @media(max-width:700px){#uploadCard .date-grid{grid-template-columns:1fr!important}#uploadCard .date-actions{justify-content:stretch}#uploadCard .date-actions button{flex:1 1 130px}}
 </style><link rel="stylesheet" href="/new-patient-age.css"><script defer src="/new-patient-age.js"></script>
+<script defer src="./secure-portal/public/isarang-renewal.js"></script>
 </head>
     <body>
         <div class="jinsul-floating-actions no-print" aria-label="화면 이동 및 테마 전환">
@@ -5895,25 +5896,6 @@ html:root[data-theme=dark] #weeklyModal button,html:root[data-theme=dark] #weekl
   let edits={};try{edits=JSON.parse(localStorage.getItem('jinsul-weekly-manual-v1')||'{}')}catch(e){}
   function persist(){try{localStorage.setItem('jinsul-weekly-manual-v1',JSON.stringify(edits))}catch(e){}}
   function ageBand(n){n=Number(n);if(!Number.isFinite(n)||n<1)return -1;return n>=70?6:Math.max(0,Math.floor(n/10)-1)}
-  function renewalWeeklyInitials(ctx,estimateDays=30,overrides={}){
-    if(![30,90].includes(Number(estimateDays)))throw Error('추정 기준은 30일 또는 90일이어야 합니다.');
-    const totalKeys=new Set(),days=new Set();
-    for(const r of ctx.outpatientRecords||[]){if(!r.id||!r.date)continue;totalKeys.add(r.id+'|'+r.date);days.add(r.date);}
-    const matched=new Map();
-    for(const e of ctx.allInitialEvents||[]){const key=e.id+'|'+e.date;if(totalKeys.has(key)&&!matched.has(key))matched.set(key,e);}
-    const dailyAverage=days.size?matched.size/days.size:0,chartDistance=dailyAverage*Number(estimateDays),maxByDate=new Map();
-    const chartNumber=id=>{const s=String(id??'').trim().replace(/\.0$/,'');return /^\d+$/.test(s)&&Number.isSafeInteger(Number(s))?Number(s):NaN;};
-    for(const e of matched.values()){const n=chartNumber(e.id);if(Number.isFinite(n))maxByDate.set(e.date,Math.max(maxByDate.get(e.date)??0,n));}
-    let nonNumeric=0,estimatedNinety=0,manualCount=0;
-    const events=[...matched.values()].map(e=>{
-      const n=chartNumber(e.id);if(!Number.isFinite(n))nonNumeric++;
-      const estimate=Number.isFinite(n)&&n<=maxByDate.get(e.date)-chartDistance?'90초진':'초진';
-      if(estimate==='90초진')estimatedNinety++;
-      const override=overrides[e.id+'__'+e.date],manual=['초진','90초진','재진'].includes(override);if(manual)manualCount++;
-      return {...e,finalClass:manual?override:estimate};
-    }).filter(e=>e.finalClass==='초진'||e.finalClass==='90초진');
-    return {events,estimateDays:Number(estimateDays),dailyAverage,chartDistance,clinicDays:days.size,initialCount:matched.size,nonNumeric,estimatedNinety,manualCount};
-  }
   function weeklyPrepare(ctx){
     const range=[...ctx.outpatientRecords.map(r=>r.date),...ctx.allInitialEvents.map(e=>e.date)].filter(Boolean).sort();
     window.__weeklyContext=ctx;
@@ -5929,7 +5911,7 @@ html:root[data-theme=dark] #weeklyModal button,html:root[data-theme=dark] #weekl
     if(!anchor)return null;
     const last=weekStart(anchor),weeks=[3,2,1,0].map(n=>plus(last,-7*n));
     const rooms=[...new Set(ctx.outpatientRecords.map(r=>r.room).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ko',{numeric:true}));
-    const estimate=renewalWeeklyInitials(ctx,Number($w('weeklyEstimateDays').value),window.__initialClassOverrides||{});
+    const estimate=window.JinsulIsarangRenewal.estimateInitials(ctx,$w('weeklyEstimateDays').value,window.__initialClassOverrides||{});
     const initial=estimate.events;
     const firstKeys=new Set(initial.map(e=>`${e.id}|${e.date}`));
     const visitMap=new Map();ctx.outpatientRecords.forEach(r=>{
