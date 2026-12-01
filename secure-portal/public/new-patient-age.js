@@ -8,6 +8,16 @@
     return Number.isFinite(date.getTime()) && iso(date) === value ? value : '';
   }
   function id(value) { return String(value ?? '').trim().replace(/\s+/g, '').replace(/\.0$/, ''); }
+  const unknownRoom = '진료실 미지정';
+  function normalizeRoom(value) {
+    const name = String(value ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ');
+    if (/^(?:-|(?:진료실\s*)?(?:미지정|미상)?)$/.test(name)) return unknownRoom;
+    const numbered = name.match(/^(?:진료실\s*)?(\d+)(?:\.0+)?(?:\s*진료실)?$/);
+    return numbered ? `${numbered[1].replace(/^0+(?=\d)/, '')}진료실` : name;
+  }
+  function isInitial(event, includeNinety) {
+    return event.kind === '초진' || includeNinety && event.kind === '90초진';
+  }
   function ageBand(value) {
     if (value === null || value === undefined || String(value).trim() === '') return 7;
     const age = Number(value);
@@ -31,7 +41,7 @@
   }
   function normalize(data) {
     const inRange = date => date && (!data.startDate || date >= data.startDate) && (!data.endDate || date <= data.endDate);
-    const events = (data.events || []).map(event => ({id: id(event.id), date: validDate(event.date), age: event.age, kind: event.kind || '초진'}))
+    const events = (data.events || []).map(event => ({id: id(event.id), date: validDate(event.date), age: event.age, kind: event.kind || '초진', room: normalizeRoom(event.room)}))
       .filter(event => event.id && inRange(event.date));
     const visits = (data.visits || []).map(visit => ({id: id(visit.id), date: validDate(visit.date)}))
       .filter(visit => visit.id && inRange(visit.date));
@@ -40,16 +50,24 @@
   function periods(data, mode) {
     return [...new Set([...data.events, ...data.visits].map(record => periodKey(record.date, mode)))].sort();
   }
-  function buildModel(data, key, mode = 'week', includeNinety = false) {
+  function buildModel(data, key, mode = 'week', includeNinety = false, room = '') {
     const range = periodRange(key, mode);
     const start = data.startDate && data.startDate > range.start ? data.startDate : range.start;
     const end = data.endDate && data.endDate < range.end ? data.endDate : range.end;
     const patients = new Map();
     for (const event of data.events) {
-      if (event.date < start || event.date > end || !(event.kind === '초진' || includeNinety && event.kind === '90초진')) continue;
+      if (event.date < start || event.date > end || !isInitial(event, includeNinety)) continue;
       const previous = patients.get(event.id);
       if (!previous || event.date < previous.date) patients.set(event.id, {...event});
-      else if (event.date === previous.date && ageBand(previous.age) === 7 && ageBand(event.age) !== 7) previous.age = event.age;
+      else if (event.date === previous.date) {
+        if (ageBand(previous.age) === 7 && ageBand(event.age) !== 7) previous.age = event.age;
+        if (previous.room === unknownRoom) previous.room = event.room;
+      }
+    }
+    if (room) {
+      for (const [person, patient] of patients) {
+        if (patient.room !== room) patients.delete(person);
+      }
     }
     const dates = new Map([...patients].map(([person]) => [person, new Set()]));
     for (const visit of data.visits) {
@@ -78,7 +96,7 @@
       row.distribution.forEach((count, index) => total.distribution[index] += count);
     }
     total.average = data.hasVisits && total.patients ? total.visits / total.patients : null;
-    return {key, mode, includeNinety, start, end, range, rows, total, missingInitialDates, hasVisits: !!data.hasVisits};
+    return {key, mode, includeNinety, room, start, end, range, rows, total, missingInitialDates, hasVisits: !!data.hasVisits};
   }
   function distributionColumns(row, expanded = false) {
     const counts = expanded ? row.distribution : [...row.distribution.slice(0, 4), row.distribution.slice(4).reduce((sum, count) => sum + count, 0)];
@@ -96,7 +114,8 @@
     const headings = distributionColumns(current.total, expanded).map(column => column.label);
     const distributionCell = (value, combinedColumn = false) => `<td class="new-age-distribution${combinedColumn ? ' new-age-combined' : ''}"><strong>${value.rate === null ? current.hasVisits ? '해당 없음' : '—' : value.rate.toFixed(1) + '%'}</strong><small>${value.count === null ? '자료 없음' : number(value.count) + '명'}</small></td>`;
     const cells = row => `<td>${number(row.patients)}</td><td>${number(row.visits)}</td>${distributionColumns(row, expanded).map(column => distributionCell(column)).join('')}${distributionCell(combined(row), true)}<td>${row.average === null ? '—' : row.average.toFixed(2) + '회'}</td>`;
-    return `<table${expanded ? ' class="new-age-expanded"' : ''}><caption>초진일이 ${text(current.start)} ~ ${text(current.end)}인 환자의 같은 기간 내 내원 통계</caption><thead><tr><th scope="col">연령대</th><th scope="col">환자수<br>(명)</th><th scope="col">총 내원횟수<br>(회)</th>${headings.map(heading => `<th scope="col">${heading}</th>`).join('')}<th scope="col" class="new-age-combined">1·2회 합산</th><th scope="col">1인당 평균<br>내원횟수</th></tr></thead><tbody>${current.rows.map(row => `<tr><th scope="row">${row.band}</th>${cells(row)}</tr>`).join('')}</tbody><tfoot><tr><th scope="row">전체</th>${cells(current.total)}</tr></tfoot></table>`;
+    const roomCaption = current.room ? ` · 초진 진료실 ${text(current.room === unknownRoom ? '미지정' : current.room)}` : '';
+    return `<table${expanded ? ' class="new-age-expanded"' : ''}><caption>초진일이 ${text(current.start)} ~ ${text(current.end)}인 환자의 같은 기간 내 내원 통계${roomCaption}</caption><thead><tr><th scope="col">연령대</th><th scope="col">환자수<br>(명)</th><th scope="col">총 내원횟수<br>(회)</th>${headings.map(heading => `<th scope="col">${heading}</th>`).join('')}<th scope="col" class="new-age-combined">1·2회 합산</th><th scope="col">1인당 평균<br>내원횟수</th></tr></thead><tbody>${current.rows.map(row => `<tr><th scope="row">${row.band}</th>${cells(row)}</tr>`).join('')}</tbody><tfoot><tr><th scope="row">전체</th>${cells(current.total)}</tr></tfoot></table>`;
   }
   function exportRows(current, expanded = false) {
     const columns = distributionColumns(current.total, expanded);
@@ -111,6 +130,15 @@
   const get = key => document.getElementById(key);
   const text = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[char]));
   const number = value => value === null ? '—' : Number(value).toLocaleString('ko-KR');
+  function updateRoomOptions() {
+    const select = get('newPatientAgeRoom');
+    const previous = select.value;
+    const rooms = [...new Set((data?.events || []).filter(event => isInitial(event, true)).map(event => event.room))];
+    rooms.sort((a, b) => (a === unknownRoom) - (b === unknownRoom) || a.localeCompare(b, 'ko', {numeric: true}));
+    select.replaceChildren(new Option('전체 진료실', ''), ...rooms.map(room => new Option(room, room)));
+    select.value = rooms.includes(previous) ? previous : '';
+    select.disabled = !rooms.length;
+  }
   function fitReport() {
     if (!dialog?.open) return;
     const output = get('newPatientAgeOutput');
@@ -137,6 +165,7 @@
     if (button) button.disabled = !data;
     const inWeekly = get('newPatientAgeWeeklyBtn');
     if (inWeekly) inWeekly.disabled = !data;
+    if (dialog) updateRoomOptions();
     if (dialog?.open) render();
   };
   function render() {
@@ -165,7 +194,7 @@
       get('newPatientAgeNote').textContent = '';
       return;
     }
-    model = buildModel(data, selected, mode, get('newPatientAgeScope').value === 'all');
+    model = buildModel(data, selected, mode, get('newPatientAgeScope').value === 'all', get('newPatientAgeRoom').value);
     const expanded = get('newPatientAgeExpanded').checked;
     dialog.dataset.expanded = String(expanded);
     get('newPatientAgeOutput').innerHTML = renderTable(model, expanded);
@@ -173,6 +202,7 @@
     const notes = [
       `집계기간 ${model.start} ~ ${model.end}. ${mode === 'week' ? '주간은 일요일~토요일' : '월간은 매월 1일~말일'}이며, 업로드 조회기간과 겹치는 자료만 반영합니다.`,
       '해당 기간에 초진한 환자의 초진일 이후 같은 기간 내 내원만 계산합니다. 같은 환자의 같은 날짜는 진료실·처방·중복 파일 수와 관계없이 1회입니다. 초진 기록에서 읽은 연령을 사용하고, 연령이 없거나 유효하지 않으면 ‘연령 미상’에 포함합니다.',
+      '진료실은 조회 조건에 맞는 가장 이른 초진 기록으로 정합니다. 초진 당일 기록에 진료실이 여러 곳이면 자료에서 먼저 확인된 진료실에 배정합니다. 이후 내원은 다른 진료실에 방문한 경우도 포함합니다.',
       `각 비율의 분모는 해당 연령대의 초진 환자수입니다. 비율 아래에 인원수를 표시하며, ‘1·2회 합산’은 1회 또는 2회 내원한 환자의 합계입니다. ${expanded ? '1~7회와 8회 이상' : '1~4회와 5회 이상'}으로 구분합니다.`,
       get('newPatientAgeScope').value === 'all' ? '초진 및 90초진을 포함합니다. 같은 기간에 초진 기록이 여러 번 있어도 환자수는 1명입니다.' : '신환(초진)만 포함하며, 90초진과 재진으로 분류된 기록은 대상에서 제외합니다.',
       data.classificationNote || '',
@@ -194,8 +224,9 @@
     const rows = exportRows(model, expanded);
     const workbook = window.XLSX.utils.book_new();
     window.XLSX.utils.book_append_sheet(workbook, window.XLSX.utils.aoa_to_sheet(rows), '신환_연령별_내원');
-    window.XLSX.utils.book_append_sheet(workbook, window.XLSX.utils.aoa_to_sheet([['항목', '내용'], ['프로그램', data.sourceLabel], ['구분', model.mode === 'week' ? '주간' : '월간'], ['조회기간', model.start + ' ~ ' + model.end], ['초진 포함 기준', get('newPatientAgeScope').selectedOptions[0].textContent], ['계산 기준', get('newPatientAgeNote').textContent]]), '집계기준');
-    window.XLSX.writeFile(workbook, `${data.sourceLabel}_신환연령별내원_${model.start}_${model.end}.xlsx`);
+    window.XLSX.utils.book_append_sheet(workbook, window.XLSX.utils.aoa_to_sheet([['항목', '내용'], ['프로그램', data.sourceLabel], ['구분', model.mode === 'week' ? '주간' : '월간'], ['조회기간', model.start + ' ~ ' + model.end], ['초진 포함 기준', get('newPatientAgeScope').selectedOptions[0].textContent], ['초진 진료실', model.room || '전체 진료실'], ['계산 기준', get('newPatientAgeNote').textContent]]), '집계기준');
+    const roomSuffix = model.room ? '_' + model.room.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').slice(0, 40) : '';
+    window.XLSX.writeFile(workbook, `${data.sourceLabel}_신환연령별내원_${model.start}_${model.end}${roomSuffix}.xlsx`);
   }
   function init() {
     const anchor = get('weeklyOpenBtn') || get('downloadBtn');
@@ -218,8 +249,9 @@
     dialog = document.createElement('dialog');
     dialog.id = 'newPatientAgeDialog';
     dialog.setAttribute('aria-labelledby', 'newPatientAgeTitle');
-    dialog.innerHTML = `<header><div><h2 id="newPatientAgeTitle">주간·월간 신환 연령별 내원</h2><p>해당 주·월의 초진 환자가 같은 주·월에 내원한 횟수</p></div><button type="button" id="newPatientAgeClose" aria-label="연령별 내원 창 닫기" autofocus>닫기</button></header><div class="new-age-controls"><label>조회 단위<select id="newPatientAgeMode"><option value="week">주간 (일~토)</option><option value="month">월간</option></select></label><label>조회 기간<select id="newPatientAgePeriod"></select></label><label>초진 포함 기준<select id="newPatientAgeScope"><option value="new">신환(초진)만</option><option value="all">초진 전체 (90초진 포함)</option></select></label><button type="button" id="newPatientAgeExport">엑셀 다운로드</button></div><p id="newPatientAgeSummary" role="status" aria-live="polite"></p><div id="newPatientAgeOutput" tabindex="0" aria-label="연령별 내원 통계 표"></div><p id="newPatientAgeNote"></p>`;
+    dialog.innerHTML = `<header><div><h2 id="newPatientAgeTitle">주간·월간 신환 연령별 내원</h2><p>해당 주·월의 초진 환자가 같은 주·월에 내원한 횟수</p></div><button type="button" id="newPatientAgeClose" aria-label="연령별 내원 창 닫기" autofocus>닫기</button></header><div class="new-age-controls"><label>조회 단위<select id="newPatientAgeMode"><option value="week">주간 (일~토)</option><option value="month">월간</option></select></label><label>조회 기간<select id="newPatientAgePeriod"></select></label><label>초진 포함 기준<select id="newPatientAgeScope"><option value="new">신환(초진)만</option><option value="all">초진 전체 (90초진 포함)</option></select></label><label>초진 진료실<select id="newPatientAgeRoom"></select></label><button type="button" id="newPatientAgeExport">엑셀 다운로드</button></div><p id="newPatientAgeSummary" role="status" aria-live="polite"></p><div id="newPatientAgeOutput" tabindex="0" aria-label="연령별 내원 통계 표"></div><p id="newPatientAgeNote"></p>`;
     document.body.appendChild(dialog);
+    updateRoomOptions();
     const method = document.createElement('details');
     method.id = 'newPatientAgeMethod';
     method.innerHTML = '<summary>집계 기준 · 안내</summary>';
@@ -234,6 +266,7 @@
     get('newPatientAgeMode').addEventListener('change', () => {selected = ''; render();});
     get('newPatientAgePeriod').addEventListener('change', event => {selected = event.target.value; render();});
     get('newPatientAgeScope').addEventListener('change', render);
+    get('newPatientAgeRoom').addEventListener('change', render);
     get('newPatientAgeExpanded').addEventListener('change', render);
     get('newPatientAgeExport').addEventListener('click', exportResult);
     for (const inputId of ['fileInput', 'clinicFiles', 'bFile', 'vFile', 'outpatientFiles', 'injectionFiles', 'carmFiles']) {

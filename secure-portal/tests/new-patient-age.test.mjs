@@ -33,6 +33,30 @@ test('duplicate files, rooms and procedure rows count one patient and one visit 
  [visit('101','2026-09-01'),visit('101.0','2026-09-01'),visit('101','2026-09-03'),visit('101','2026-09-03')]);
  const model=functions.buildModel(data,'2026-09','month');assert.equal(model.total.patients,1);assert.equal(model.total.visits,2);assert.equal(model.rows[3].patients,1);
 });
+test('room filters use the earliest qualifying initial and count follow-ups across rooms',()=>{
+ const data=prepare([
+  {...event('A','2026-09-01',40),room:'０５ 진료실'},
+  {...event('A','2026-09-01',40),room:'7진료실'},
+  {...event('A','2026-09-06',40,'90초진'),room:'7진료실'},
+  event('B','2026-09-01',20),
+  {...event('B','2026-09-01',20),room:'진료실 ５'},
+  event('C','2026-09-06',30)
+ ],[visit('A','2026-09-01'),visit('A','2026-09-06'),{...visit('A','2026-09-07'),room:'7진료실'},visit('C','2026-09-06')]);
+ const monthly=functions.buildModel(data,'2026-09','month',true);
+ const roomFive=functions.buildModel(data,'2026-09','month',true,'5진료실');
+ const roomSeven=functions.buildModel(data,'2026-09','month',true,'7진료실');
+ const unknown=functions.buildModel(data,'2026-09','month',true,'진료실 미지정');
+ assert.equal(monthly.total.patients,3);
+ assert.equal(roomFive.total.patients,2);
+ assert.equal(roomFive.total.visits,4);
+ assert.equal(roomFive.rows[3].three,1);
+ assert.equal(roomSeven.total.patients,0);
+ assert.equal(unknown.total.patients,1);
+ assert.match(functions.renderTable(roomFive), /초진 진료실 5진료실/);
+ assert.equal(functions.exportRows(roomFive).at(-1)[2],4);
+ assert.equal(functions.buildModel(data,'2026-09-06','week',true,'7진료실').total.visits,2);
+ assert.equal(functions.buildModel(data,'2026-09-06','week',false,'7진료실').total.patients,0);
+});
 test('90-day initials and manually corrected revisits are excluded by default and can be explicitly included',()=>{
  const data=prepare([event('A','2026-09-01',20),event('B','2026-09-01',50,'90초진'),event('C','2026-09-01',60,'재진')],[visit('A','2026-09-02'),visit('B','2026-09-03')]);
  assert.equal(functions.buildModel(data,'2026-09','month').total.patients,1);
@@ -78,20 +102,27 @@ test('Bit adapter uses corrected source classes, ages and all subsequent outpati
  const columns={'내원일':'date','차트':'id','과':'room','초재':'type','연령':'age'};
  c.prepareBitWeekly([{id:'A',date:'2026-09-01',room:'1진료실',type:'초진',age:40},{id:'A',date:'2026-09-03',room:'2진료실',type:'재진',age:40},{id:'B',date:'2026-09-01',room:'1진료실',type:'90초진',age:60}],columns,'','');
  const model=functions.buildModel(functions.normalize(data),'2026-09','month');assert.equal(model.total.patients,1);assert.equal(model.total.visits,2);
+ assert.equal(functions.buildModel(functions.normalize(data),'2026-09','month',false,'1진료실').total.visits,2);
+ assert.equal(functions.buildModel(functions.normalize(data),'2026-09','month',false,'2진료실').total.patients,0);
 });
 test('legacy adapter retains unknown ages, same-day room duplicates and identifier fallback from visit exports',()=>{
  const html=readFileSync(new URL('../../ysarang-stats.html',import.meta.url),'utf8');let data;
  const c={window:{newPatientAgePrepare:value=>data=value},Date,console};vm.createContext(c);
  for(const name of ['excelDateToISO','isDateInRange','normalizeDateInput','fileMapHeaderIndex','findHeaderIndex','normalizePersonValue','normalizeRrn','detectSheetColumns','buildPatientDateIndex','datesForPatient','calculateAge','parseAgeFromBirthish','prepareLegacyNewPatientAge'])vm.runInContext(pick(html,name),c);
- const header=['차트번호','나이','내원일','초재진'];
- c.prepareLegacyNewPatientAge({clinic:[{name:'1진료실',data:[header,['A',40,'2026-09-01','초진'],['B','','2026-09-01','초진'],['C',60,'2026-09-01','90초진']]},{name:'2진료실',data:[header,['A',40,'2026-09-01','초진']]}],v:[['차트번호','내원일'],['A.0','2026-09-01'],['A.0','2026-09-03'],['B','2026-09-01']]},'','');
+ const header=['차트번호','나이','내원일','초재진','진료실'];
+ c.prepareLegacyNewPatientAge({clinic:[{name:'1진료실',data:[header,['A',40,'2026-09-01','초진'],['B','','2026-09-01','초진','7'],['C',60,'2026-09-01','90초진']]},{name:'2진료실',data:[header,['A',40,'2026-09-01','초진']]}],v:[['차트번호','내원일'],['A.0','2026-09-01'],['A.0','2026-09-03'],['B','2026-09-01']]},'','');
  const model=functions.buildModel(functions.normalize(data),'2026-09','month');assert.equal(model.total.patients,2);assert.equal(model.total.visits,3);assert.equal(model.rows[7].patients,1);assert.equal(data.hasVisits,true);
+ assert.equal(functions.buildModel(functions.normalize(data),'2026-09','month',false,'1진료실').total.visits,2);
+ assert.equal(functions.buildModel(functions.normalize(data),'2026-09','month',false,'7진료실').rows[7].patients,1);
 });
 test('outpatient adapter follows final manual initial classification and includes follow-up visits',()=>{
  const app=makeHarness();let data;app.c.window.newPatientAgePrepare=value=>data=value;
- const outpatient=[['차트번호','환자명','진료구분','진료실','나이','내원일'],['A','가상A','초진','1',20,'2026-09-01'],['A','가상A','재진','2',20,'2026-09-03'],['B','가상B','90일초진','1',60,'2026-09-01'],['C','가상C','초진','1','','2026-09-01']];
+ const outpatient=[['차트번호','환자명','진료구분','진료실','나이','내원일'],['A','가상A','초진','1',20,'2026-09-01'],['A','가상A','재진','2',20,'2026-09-03'],['B','가상B','90일초진','1',60,'2026-09-01'],['C','가상C','초진','7','','2026-09-01']];
  app.run({outpatient:[{name:'외래.xlsx',role:'외래',fileDate:'',data:outpatient}],injection:[],carm:[]});
  const model=functions.buildModel(functions.normalize(data),'2026-09','month');assert.equal(model.total.patients,2);assert.equal(model.total.visits,3);assert.equal(model.rows[7].patients,1);
+ assert.equal(functions.buildModel(functions.normalize(data),'2026-09','month',false,'1진료실').total.visits,2);
+ assert.equal(functions.buildModel(functions.normalize(data),'2026-09','month',true,'1진료실').total.patients,2);
+ assert.equal(functions.buildModel(functions.normalize(data),'2026-09','month',false,'7진료실').total.patients,1);
 });
 test('shared age statistics assets remain protected and are available to signed-in users',async()=>{
  const env={DB:database(),PASSWORD_PEPPER:'test-pepper-'.repeat(5),BOOTSTRAP_TOKEN:'secret',ASSETS:{fetch:()=>new Response('asset')}};

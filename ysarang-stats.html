@@ -2299,6 +2299,7 @@
                     const headers = meta.header.map(value => String(value || '').replace(/\s+/g, '').toLowerCase());
                     const ageIdx = headers.findIndex(value => /^(만?나이|연령|age)(\(.*\))?$/.test(value));
                     const typeIdx = headers.findIndex(value => /^(초.?재.*|초진구분|내원구분|진료구분|구분)$/.test(value));
+                    const roomIdx = headers.findIndex(value => /^진료실(?:명|번호)?$/.test(value));
                     const dateIdx = meta.dateIdx >= 0 ? meta.dateIdx : findHeaderIndex(headers, ['초진일', '내원일', '진료일', '방문일', '일자']);
                     if (typeIdx < 0) unclassified = true;
                     for (const row of source.data.slice(meta.headerIndex + 1)) {
@@ -2311,7 +2312,9 @@
                         if (age === null && rrn) age = rrn.includes('-') ? calculateAge(rrn) : parseAgeFromBirthish(rrn);
                         const type = typeIdx >= 0 ? String(row[typeIdx] || '').normalize('NFKC').replace(/\s+/g, '') : '';
                         const kind = /90/.test(type) && /초진/.test(type) ? '90초진' : /재진/.test(type) && !/초진|신환/.test(type) ? '재진' : '초진';
-                        events.push({id, date, age, kind, rrn});
+                        const recordedRoom = roomIdx >= 0 ? String(row[roomIdx] ?? '').trim() : '';
+                        const room = recordedRoom || source.name;
+                        events.push({id, date, age, kind, room, rrn});
                     }
                 }
                 const index = buildPatientDateIndex(fileMap.v || [], '총내원 파일', startDate, endDate);
