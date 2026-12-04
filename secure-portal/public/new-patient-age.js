@@ -25,14 +25,14 @@
     return age < 18 ? 0 : age < 30 ? 1 : age >= 70 ? 6 : Math.floor(age / 10) - 1;
   }
   function periodKey(date, mode) {
-    if (mode === 'day') return date;
+    if (mode === 'rangeDates') return date;
     if (mode === 'month') return date.slice(0, 7);
     const day = new Date(date + 'T12:00:00Z');
     day.setUTCDate(day.getUTCDate() - day.getUTCDay());
     return iso(day);
   }
   function periodRange(key, mode) {
-    if (mode === 'day') return {start: key, end: periodRange(key.slice(0, 7), 'month').end};
+    if (mode === 'range') return key;
     if (mode === 'month') {
       const [year, month] = key.split('-').map(Number);
       return {start: key + '-01', end: iso(new Date(Date.UTC(year, month, 0, 12)))};
@@ -56,7 +56,7 @@
     const range = periodRange(key, mode);
     const start = data.startDate && data.startDate > range.start ? data.startDate : range.start;
     const end = data.endDate && data.endDate < range.end ? data.endDate : range.end;
-    const cohortEnd = mode === 'day' ? start : end;
+    const cohortEnd = end;
     const cutoffDate = new Date(end + 'T12:00:00Z');
     cutoffDate.setUTCDate(cutoffDate.getUTCDate() - 7);
     const cutoff = excludeRecent ? iso(cutoffDate) : '';
@@ -122,7 +122,7 @@
     const distributionCell = (value, combinedColumn = false) => `<td class="new-age-distribution${combinedColumn ? ' new-age-combined' : ''}"><strong>${value.rate === null ? current.hasVisits ? '해당 없음' : '—' : value.rate.toFixed(1) + '%'}</strong><small>${value.count === null ? '자료 없음' : number(value.count) + '명'}</small></td>`;
     const cells = row => `<td>${number(row.patients)}</td><td>${number(row.visits)}</td>${distributionColumns(row, expanded).map(column => distributionCell(column)).join('')}${distributionCell(combined(row), true)}<td>${row.average === null ? '—' : row.average.toFixed(2) + '회'}</td>`;
     const roomCaption = current.room ? ` · 초진 진료실 ${text(current.room === unknownRoom ? '미지정' : current.room)}` : '';
-    return `<table${expanded ? ' class="new-age-expanded"' : ''}><caption>초진일 ${text(current.start)}${current.mode === "day" ? "" : " ~ " + text(current.cohortEnd)} · 내원 집계 종료 ${text(current.end)}${current.cutoff ? " · 초진 " + text(current.cutoff) + "까지" : ""}${roomCaption}</caption><thead><tr><th scope="col">연령대</th><th scope="col">환자수<br>(명)</th><th scope="col">총 내원횟수<br>(회)</th>${headings.map(heading => `<th scope="col">${heading}</th>`).join('')}<th scope="col" class="new-age-combined">1·2회 합산</th><th scope="col">1인당 평균<br>내원횟수</th></tr></thead><tbody>${visibleRows(current).map(row => `<tr><th scope="row">${row.band}</th>${cells(row)}</tr>`).join('')}</tbody><tfoot><tr><th scope="row">전체</th>${cells(current.total)}</tr></tfoot></table>`;
+    return `<table${expanded ? ' class="new-age-expanded"' : ''}><caption>초진일 ${text(current.start)} ~ ${text(current.cohortEnd)} · 내원 집계 종료 ${text(current.end)}${current.cutoff ? " · 초진 " + text(current.cutoff) + "까지" : ""}${roomCaption}</caption><thead><tr><th scope="col">연령대</th><th scope="col">환자수<br>(명)</th><th scope="col">총 내원횟수<br>(회)</th>${headings.map(heading => `<th scope="col">${heading}</th>`).join('')}<th scope="col" class="new-age-combined">1·2회 합산</th><th scope="col">1인당 평균<br>내원횟수</th></tr></thead><tbody>${visibleRows(current).map(row => `<tr><th scope="row">${row.band}</th>${cells(row)}</tr>`).join('')}</tbody><tfoot><tr><th scope="row">전체</th>${cells(current.total)}</tr></tfoot></table>`;
   }
   function exportRows(current, expanded = false) {
     const columns = distributionColumns(current.total, expanded);
@@ -190,12 +190,20 @@
   window.newPatientAgePrepare = input => {
     data = input ? normalize(input) : null;
     selected = '';
+    if (dialog) resetRange();
     if (button) button.disabled = !data;
     const inWeekly = get('newPatientAgeWeeklyBtn');
     if (inWeekly) inWeekly.disabled = !data;
     if (dialog) updateRoomOptions();
     if (dialog?.open) render();
   };
+  function resetRange() {
+    const dates = data ? periods(data, 'rangeDates') : [];
+    const start = get('newPatientAgeStart');
+    const end = get('newPatientAgeEnd');
+    start.value = dates[0] || '';
+    end.value = dates.at(-1) || '';
+  }
   function render() {
     if (!data) {
       get('newPatientAgeOutput').innerHTML = '<p>자료를 다시 계산해 주세요.</p>';
@@ -207,29 +215,39 @@
       return;
     }
     const mode = get('newPatientAgeMode').value;
-    const keys = periods(data, mode);
-    if (!keys.includes(selected)) selected = keys.at(-1) || '';
-    get('newPatientAgePeriod').innerHTML = keys.map(key => {
-      const range = periodRange(key, mode);
-      const label = mode === 'day' ? key : mode === 'month' ? key.replace('-', '년 ') + '월' : range.start + ' ~ ' + range.end;
-      return `<option value="${key}"${key === selected ? ' selected' : ''}>${label}</option>`;
-    }).join('');
-    get('newPatientAgeExport').disabled = !selected;
-    if (!selected) {
+    const custom = mode === 'range';
+    get('newPatientAgeRange').hidden = !custom;
+    get('newPatientAgePeriod').parentElement.hidden = custom;
+    let key;
+    if (custom) {
+      const start = validDate(get('newPatientAgeStart').value);
+      const end = validDate(get('newPatientAgeEnd').value);
+      if (start && end && start <= end && (!data.startDate || end >= data.startDate) && (!data.endDate || start <= data.endDate)) key = {start, end};
+    } else {
+      const keys = periods(data, mode);
+      if (!keys.includes(selected)) selected = keys.at(-1) || '';
+      get('newPatientAgePeriod').innerHTML = keys.map(key => {
+        const range = periodRange(key, mode);
+        const label = mode === 'month' ? key.replace('-', '년 ') + '월' : range.start + ' ~ ' + range.end;
+        return `<option value="${key}"${key === selected ? ' selected' : ''}>${label}</option>`;
+      }).join('');
+      key = selected;
+    }
+    get('newPatientAgeExport').disabled = !key;
+    if (!key) {
       model = null;
-      get('newPatientAgeOutput').innerHTML = '<p>조회기간에 해당하는 초진·내원 자료가 없습니다.</p>';
+      get('newPatientAgeOutput').innerHTML = custom ? '<p>업로드 조회기간과 겹치는 시작일과 종료일을 순서대로 선택해 주세요.</p>' : '<p>조회기간에 해당하는 초진·내원 자료가 없습니다.</p>';
       get('newPatientAgeSummary').textContent = '';
       get('newPatientAgeNote').textContent = '';
       return;
     }
-    model = buildModel(data, selected, mode, get('newPatientAgeScope').value === 'all', get('newPatientAgeRoom').value, get('newPatientAgeRecent').checked);
+    model = buildModel(data, key, mode, get('newPatientAgeScope').value === 'all', get('newPatientAgeRoom').value, get('newPatientAgeRecent').checked);
     const expanded = get('newPatientAgeExpanded').checked;
     dialog.dataset.expanded = String(expanded);
     get('newPatientAgeOutput').innerHTML = renderTable(model, expanded);
     get('newPatientAgeSummary').textContent = `초진 환자 ${number(model.total.patients)}명 · 총 내원 ${number(model.total.visits)}${model.hasVisits ? '회' : ''} · 1인당 평균 ${model.total.average === null ? '—' : model.total.average.toFixed(2) + '회'}`;
     const notes = [
-      `집계기간 ${model.start} ~ ${model.end}. ${mode === 'day' ? '일간 조회의 내원 집계는 월말까지' : mode === 'week' ? '주간은 일요일~토요일' : '월간은 매월 1일~말일'}이며, 업로드 조회기간과 겹치는 자료만 반영합니다.`,
-      mode === 'day' ? '일간은 선택한 날에 초진한 환자의 해당 월 내원만 집계합니다.' : '',
+      `집계기간 ${model.start} ~ ${model.end}. ${mode === 'range' ? '기간별은 선택한 시작일과 종료일을 포함' : mode === 'week' ? '주간은 일요일~토요일' : '월간은 매월 1일~말일'}이며, 업로드 조회기간과 겹치는 자료만 반영합니다.`,
       model.cutoff ? '집계 종료일보다 7일 이상 앞선 초진만 포함합니다. 주간 조회에서는 해당하는 초진이 없습니다.' : '',
       '해당 기간에 초진한 환자의 초진일 이후 같은 기간 내 내원만 계산합니다. 같은 환자의 같은 날짜는 진료실·처방·중복 파일 수와 관계없이 1회입니다. 초진 기록에서 읽은 연령을 사용하고, 연령이 없거나 유효하지 않으면 ‘연령 미상’에 포함합니다.',
       '진료실은 조회 조건에 맞는 가장 이른 초진 기록으로 정합니다. 초진 당일 기록에 진료실이 여러 곳이면 자료에서 먼저 확인된 진료실에 배정합니다. 이후 내원은 다른 진료실에 방문한 경우도 포함합니다.',
@@ -279,7 +297,7 @@
     dialog = document.createElement('dialog');
     dialog.id = 'newPatientAgeDialog';
     dialog.setAttribute('aria-labelledby', 'newPatientAgeTitle');
-    dialog.innerHTML = `<header><div><h2 id="newPatientAgeTitle">일간·주간·월간 신환 연령별 내원</h2><p>조회 조건에 해당하는 초진 환자의 집계 기간 내 내원 횟수</p></div><button type="button" id="newPatientAgeClose" aria-label="연령별 내원 창 닫기" autofocus>닫기</button></header><div class="new-age-controls"><label>조회 단위<select id="newPatientAgeMode"><option value="week">주간 (일~토)</option><option value="month">월간</option><option value="day">일간</option></select></label><label>조회 기간<select id="newPatientAgePeriod"></select></label><label>초진 포함 기준<select id="newPatientAgeScope"><option value="new">신환(초진)만</option><option value="all">초진 전체 (90초진 포함)</option></select></label><label>초진 진료실<select id="newPatientAgeRoom"></select></label><button type="button" id="newPatientAgeExport">엑셀 다운로드</button></div><p id="newPatientAgeSummary" role="status" aria-live="polite"></p><div id="newPatientAgeOutput" tabindex="0" aria-label="연령별 내원 통계 표"></div><p id="newPatientAgeNote"></p>`;
+    dialog.innerHTML = `<header><div><h2 id="newPatientAgeTitle">기간별·주간·월간 신환 연령별 내원</h2><p>조회 조건에 해당하는 초진 환자의 집계 기간 내 내원 횟수</p></div><button type="button" id="newPatientAgeClose" aria-label="연령별 내원 창 닫기" autofocus>닫기</button></header><div class="new-age-controls"><label>조회 단위<select id="newPatientAgeMode"><option value="week">주간 (일~토)</option><option value="month">월간</option><option value="range">기간별</option></select></label><label>조회 기간<select id="newPatientAgePeriod"></select></label><div id="newPatientAgeRange" hidden><label>시작일<input id="newPatientAgeStart" type="date"></label><label>종료일<input id="newPatientAgeEnd" type="date"></label></div><label>초진 포함 기준<select id="newPatientAgeScope"><option value="new">신환(초진)만</option><option value="all">초진 전체 (90초진 포함)</option></select></label><label>초진 진료실<select id="newPatientAgeRoom"></select></label><button type="button" id="newPatientAgeExport">엑셀 다운로드</button></div><p id="newPatientAgeSummary" role="status" aria-live="polite"></p><div id="newPatientAgeOutput" tabindex="0" aria-label="연령별 내원 통계 표"></div><p id="newPatientAgeNote"></p>`;
     document.body.appendChild(dialog);
     updateRoomOptions();
     const method = document.createElement('details');
@@ -295,6 +313,9 @@
     dialog.addEventListener('close', () => opener?.focus());
     get('newPatientAgeMode').addEventListener('change', () => {selected = ''; render();});
     get('newPatientAgePeriod').addEventListener('change', event => {selected = event.target.value; render();});
+    resetRange();
+    get('newPatientAgeStart').addEventListener('change', render);
+    get('newPatientAgeEnd').addEventListener('change', render);
     get('newPatientAgeScope').addEventListener('change', render);
     get('newPatientAgeRoom').addEventListener('change', render);
     get('newPatientAgeRecent').addEventListener('change', render);

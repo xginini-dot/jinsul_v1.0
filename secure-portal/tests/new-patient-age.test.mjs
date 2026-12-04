@@ -14,9 +14,9 @@ const visit=(id,date)=>({id,date});
 const prepare=(events,visits,extra={})=>functions.normalize({events,visits,hasVisits:true,...extra});
 function pick(html,name){const start=html.indexOf('function '+name+'(');assert.ok(start>=0,name);let at=html.indexOf('{',start)+1,depth=1;for(;depth&&at<html.length;at++){if(html[at]==='{')depth++;else if(html[at]==='}')depth--;}return html.slice(start,at);}
 
-test('daily cohorts and seven-day cutoff preserve follow-ups through the report end', () => {
+test('custom ranges and seven-day cutoff preserve follow-ups through the report end', () => {
  const data = prepare([event('A','2026-11-23',18), event('B','2026-11-24',null)], [visit('A','2026-11-30')]);
- const daily = functions.buildModel(data,'2026-11-23','day',false,'',true);
+ const daily = functions.buildModel(data,{start:'2026-11-23',end:'2026-11-30'},'range',false,'',true);
  assert.equal(daily.total.patients,1);
  assert.equal(daily.total.visits,2);
  assert.doesNotMatch(functions.renderTable(daily),/연령 미상/);
@@ -25,7 +25,7 @@ test('daily cohorts and seven-day cutoff preserve follow-ups through the report 
  const mature = functions.buildModel(data,'2026-11','month',false,'',true);
  assert.equal(mature.total.patients,1);
  assert.equal(mature.total.visits,2);
- assert.equal(functions.buildModel(data,'2026-11-24','day',false,'',true).total.patients,0);
+ assert.equal(functions.buildModel(data,{start:'2026-11-24',end:'2026-11-30'},'range',false,'',true).total.patients,0);
  const xlsx = {utils:{encode_cell:({r,c})=>r+','+c,aoa_to_sheet:rows=>Object.fromEntries(rows.flatMap((row,r)=>row.map((v,c)=>[r+','+c,{v,t:typeof v==='number'?'n':'s'}])))}};
  const sheet = functions.exportSheet(xlsx,daily,false);
  assert.equal(sheet['3,4'].v,1);
