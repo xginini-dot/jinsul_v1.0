@@ -4503,7 +4503,7 @@ function renderInjectionMatchNote(summary){
                 $('#output').innerHTML = renderSummaryTable(stats);
                 renderDoctorCarm(fileMap, outpatientRecords, injectionDates, startDate, endDate);
                 window.weeklyPrepare({fileMap, outpatientRecords, injectionDates, allInitialEvents, startDate, endDate});
-                window.newPatientAgePrepare?.({sourceLabel:'의사랑외래',events:allInitialEvents.map(e=>({...e,kind:e.finalClass})),visits:outpatientRecords,startDate,endDate,hasVisits:true,classificationNote:'외래 분석 화면의 초진·90초진·재진 최종 판정(직접 보정 포함)을 사용합니다. 주간 보고서의 차트번호 추정 분류와는 별개입니다.'});
+                window.newPatientAgePrepare?.({sourceLabel:'의사랑외래',events:allInitialEvents.map(e=>({...e,kind:/90/.test(e.rawType)?'90초진':'초진'})),visits:outpatientRecords,startDate,endDate,hasVisits:true,estimateNinety:true,initialOverrides:overrides,classificationNote:'90초진은 내원경로와 같은 차트번호 추정 방식(일평균 초진 × 30일)을 적용합니다. 직접 보정을 우선하며, 원본에 90초진으로 표시된 기록도 반영합니다.'});
                 $('#dailyOutput').innerHTML = renderDailyTable(dailyStats);
 
                 const conversion = computeFirstInjectionConversion(merged, standardizedInjections, standardizedVisits, startDate, endDate);

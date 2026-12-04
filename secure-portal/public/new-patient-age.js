@@ -47,7 +47,22 @@
       .filter(event => event.id && inRange(event.date));
     const visits = (data.visits || []).map(visit => ({id: id(visit.id), date: validDate(visit.date)}))
       .filter(visit => visit.id && inRange(visit.date));
-    return {...data, events, visits};
+    if (!data.estimateNinety || !window.JinsulIsarangRenewal) return {...data, events, visits};
+    const candidates = events.filter(event => isInitial(event, true));
+    const overrides = {};
+    for (const event of candidates) {
+      const key = event.id + '__' + event.date;
+      if (event.kind === '90초진') overrides[key] = event.kind;
+    }
+    Object.assign(overrides, data.initialOverrides);
+    const estimated = window.JinsulIsarangRenewal.estimateInitials({
+      outpatientRecords: [...visits, ...candidates],
+      allInitialEvents: candidates
+    }, 30, overrides);
+    const kinds = new Map(estimated.events.map(event => [event.id + '|' + event.date, event.finalClass]));
+    return {...data, visits, events: candidates.map(event => ({
+      ...event, kind: kinds.get(event.id + '|' + event.date) || '재진'
+    }))};
   }
   function periods(data, mode) {
     return [...new Set([...data.events, ...data.visits].map(record => periodKey(record.date, mode)))].sort();

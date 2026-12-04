@@ -1373,6 +1373,7 @@
             @media(max-width:760px){ .conversion-note-grid{grid-template-columns:1fr;} }
         </style>
     <link rel="stylesheet" href="/new-patient-age.css"><script defer src="/new-patient-age.js"></script>
+    <script defer src="./secure-portal/public/isarang-renewal.js"></script>
 </head>
     <body>
         <div class="jinsul-floating-actions no-print" aria-label="화면 이동 및 테마 전환">
@@ -2293,7 +2294,6 @@
             function prepareLegacyNewPatientAge(fileMap, startDate, endDate) {
                 if (!window.newPatientAgePrepare) return;
                 const events = [], visits = [];
-                let unclassified = false;
                 for (const source of fileMap.clinic || []) {
                     const meta = detectSheetColumns(source.data, '초진 파일');
                     const headers = meta.header.map(value => String(value || '').replace(/\s+/g, '').toLowerCase());
@@ -2301,7 +2301,6 @@
                     const typeIdx = headers.findIndex(value => /^(초.?재.*|초진구분|내원구분|진료구분|구분)$/.test(value));
                     const roomIdx = headers.findIndex(value => /^진료실(?:명|번호)?$/.test(value));
                     const dateIdx = meta.dateIdx >= 0 ? meta.dateIdx : findHeaderIndex(headers, ['초진일', '내원일', '진료일', '방문일', '일자']);
-                    if (typeIdx < 0) unclassified = true;
                     for (const row of source.data.slice(meta.headerIndex + 1)) {
                         const id = meta.idIdx >= 0 ? normalizePersonValue(row[meta.idIdx]) : '';
                         const date = dateIdx >= 0 ? excelDateToISO(row[dateIdx]) : '';
@@ -2323,9 +2322,9 @@
                     if (index.byId.has(normalizePersonValue(patient.id))) continue;
                     for (const date of datesForPatient(index, patient)) visits.push({id: patient.id, date});
                 }
-                window.newPatientAgePrepare({sourceLabel: '의사랑기존', events, visits, startDate, endDate,
+                window.newPatientAgePrepare({sourceLabel: '의사랑기존', events, visits, startDate, endDate, estimateNinety: true,
                     hasVisits: !!fileMap.v?.length && index.meta.dateIdx >= 0 && (index.meta.idIdx >= 0 || index.meta.rrnIdx >= 0),
-                    classificationNote: unclassified ? '의사랑 기존 버전은 업로드한 초진 파일이 대상입니다. 초재진 구분 열이 없는 초진 파일은 신환과 90초진을 분리할 수 없으므로 파일에 포함된 초진 환자를 함께 반영합니다.' : '업로드한 초진 파일의 초재진 구분을 사용합니다.'});
+                    classificationNote: '90초진은 내원경로와 같은 차트번호 추정 방식(일평균 초진 × 30일)을 적용하며, 원본에 90초진으로 표시된 기록은 그대로 반영합니다.'});
             }
 
             function runAnalysis(fileMap) {

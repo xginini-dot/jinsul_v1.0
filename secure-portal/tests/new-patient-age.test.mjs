@@ -7,12 +7,23 @@ import worker from '../worker.mjs';
 import {database} from './database.mjs';
 
 const shared=readFileSync(new URL('../public/new-patient-age.js',import.meta.url),'utf8');
-function api(){const c={window:{},document:{readyState:'loading',addEventListener(){}}};vm.createContext(c);vm.runInContext(shared,c);return c.window.JinsulNewPatientAge;}
+function api(){const c={window:{},document:{readyState:'loading',addEventListener(){}}};vm.createContext(c);vm.runInContext(readFileSync(new URL('../public/isarang-renewal.js',import.meta.url),'utf8'),c);vm.runInContext(shared,c);return c.window.JinsulNewPatientAge;}
 const functions=api();
 const event=(id,date,age,kind='초진')=>({id,date,age,kind});
 const visit=(id,date)=>({id,date});
 const prepare=(events,visits,extra={})=>functions.normalize({events,visits,hasVisits:true,...extra});
 function pick(html,name){const start=html.indexOf('function '+name+'(');assert.ok(start>=0,name);let at=html.indexOf('{',start)+1,depth=1;for(;depth&&at<html.length;at++){if(html[at]==='{')depth++;else if(html[at]==='}')depth--;}return html.slice(start,at);}
+
+test('Isarang uses the existing chart threshold even when every candidate is marked ordinary initial', () => {
+ const date = '2026-11-19';
+ const events = ['10000','9910','9911'].map(id => event(id,date,40));
+ const data = prepare(events,events,{estimateNinety:true});
+ assert.equal(data.events.find(row=>row.id==='9910').kind,'90초진');
+ assert.equal(functions.buildModel(data,'2026-11','month').total.patients,2);
+ assert.equal(functions.buildModel(data,'2026-11','month',true).total.patients,3);
+ const corrected = prepare(events,events,{estimateNinety:true,initialOverrides:{'9910__2026-11-19':'초진'}});
+ assert.equal(functions.buildModel(corrected,'2026-11','month').total.patients,3);
+});
 
 test('custom ranges and seven-day cutoff preserve follow-ups through the report end', () => {
  const data = prepare([event('A','2026-11-23',18), event('B','2026-11-24',null)], [visit('A','2026-11-30')]);
@@ -121,6 +132,7 @@ test('Bit adapter uses corrected source classes, ages and all subsequent outpati
  vm.createContext(c);for(const name of ['normalizeVisitType','isFirstVisitType','parseAge','carmRoom','carmId','carmKey','prepareBitWeekly'])vm.runInContext(pick(html,name),c);
  const columns={'내원일':'date','차트':'id','과':'room','초재':'type','연령':'age'};
  c.prepareBitWeekly([{id:'A',date:'2026-09-01',room:'1진료실',type:'초진',age:40},{id:'A',date:'2026-09-03',room:'2진료실',type:'재진',age:40},{id:'B',date:'2026-09-01',room:'1진료실',type:'90초진',age:60}],columns,'','');
+ assert.equal(functions.buildModel(functions.normalize(data),'2026-09','month',true,'1진료실').total.patients,2);
  const model=functions.buildModel(functions.normalize(data),'2026-09','month');assert.equal(model.total.patients,1);assert.equal(model.total.visits,2);
  assert.equal(functions.buildModel(functions.normalize(data),'2026-09','month',false,'1진료실').total.visits,2);
  assert.equal(functions.buildModel(functions.normalize(data),'2026-09','month',false,'2진료실').total.patients,0);
