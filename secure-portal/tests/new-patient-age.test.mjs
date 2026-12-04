@@ -14,6 +14,26 @@ const visit=(id,date)=>({id,date});
 const prepare=(events,visits,extra={})=>functions.normalize({events,visits,hasVisits:true,...extra});
 function pick(html,name){const start=html.indexOf('function '+name+'(');assert.ok(start>=0,name);let at=html.indexOf('{',start)+1,depth=1;for(;depth&&at<html.length;at++){if(html[at]==='{')depth++;else if(html[at]==='}')depth--;}return html.slice(start,at);}
 
+test('daily cohorts and seven-day cutoff preserve follow-ups through the report end', () => {
+ const data = prepare([event('A','2026-11-23',18), event('B','2026-11-24',null)], [visit('A','2026-11-30')]);
+ const daily = functions.buildModel(data,'2026-11-23','day',false,'',true);
+ assert.equal(daily.total.patients,1);
+ assert.equal(daily.total.visits,2);
+ assert.doesNotMatch(functions.renderTable(daily),/연령 미상/);
+ const all = functions.buildModel(data,'2026-11','month');
+ assert.match(functions.renderTable(all),/연령 미상/);
+ const mature = functions.buildModel(data,'2026-11','month',false,'',true);
+ assert.equal(mature.total.patients,1);
+ assert.equal(mature.total.visits,2);
+ assert.equal(functions.buildModel(data,'2026-11-24','day',false,'',true).total.patients,0);
+ const xlsx = {utils:{encode_cell:({r,c})=>r+','+c,aoa_to_sheet:rows=>Object.fromEntries(rows.flatMap((row,r)=>row.map((v,c)=>[r+','+c,{v,t:typeof v==='number'?'n':'s'}])))}};
+ const sheet = functions.exportSheet(xlsx,daily,false);
+ assert.equal(sheet['3,4'].v,1);
+ assert.equal(sheet['3,4'].z,'0.0%');
+ assert.equal(sheet['4,4'].v,1);
+ assert.match(sheet['4,4'].z,/명/);
+});
+
 test('weekly cohort includes only initial patients of that Sunday-Saturday period and their subsequent visits',()=>{
  const data=prepare([event('A','2026-09-06',25),event('B','2026-09-12',45),event('old','2026-09-05',60),event('next','2026-09-13',70)],
  [visit('A','2026-09-04'),visit('A','2026-09-06'),visit('A','2026-09-08'),visit('A','2026-09-13'),visit('B','2026-09-12'),visit('old','2026-09-08')]);
@@ -63,7 +83,7 @@ test('90-day initials and manually corrected revisits are excluded by default an
  assert.equal(functions.buildModel(data,'2026-09','month',true).total.patients,2);
 });
 test('age boundaries include infants, 19/20 and 69/70; missing or invalid ages stay unknown',()=>{
- for(const [age,expected] of [[0,0],[19,0],[20,1],[29,1],[30,2],[69,5],[70,6],[120,6],[121,7],[-1,7],[null,7],['',7],[undefined,7],['bad',7]])assert.equal(functions.ageBand(age),expected,String(age));
+ for(const [age,expected] of [[0,0],[17,0],[18,1],[19,1],[20,1],[29,1],[30,2],[69,5],[70,6],[120,6],[121,7],[-1,7],[null,7],['',7],[undefined,7],['bad',7]])assert.equal(functions.ageBand(age),expected,String(age));
  const data=prepare([event('A','2026-09-01',null),event('B','2026-09-01',0)],[]);
  const model=functions.buildModel(data,'2026-09','month');assert.equal(model.rows[7].patients,1);assert.equal(model.rows[0].patients,1);assert.equal(model.total.patients,2);
 });
